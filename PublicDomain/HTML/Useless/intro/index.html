@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<meta name="description" content="My Intro 2026 Late - an animated intro. Code: MIT-0. Assets: CC0 1.0.">
+<meta name="license" content="Code: MIT-0 - Assets: CC0-1.0">
+<title>My Intro 2026 Late</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #000;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "TypeLightSans", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* The Scratch stage is 4:3 (480x360). It is scaled to fit the window. */
+  #stage {
+    display: block;
+    width: min(100vw, calc(100vh * 4 / 3));
+    width: min(100vw, calc(100dvh * 4 / 3));
+    aspect-ratio: 4 / 3;
+    background: #000;
+  }
+
+  /* Click-to-start / click-to-replay layer */
+  #overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.9rem;
+    padding: 1.5rem;
+    box-sizing: border-box;
+    text-align: center;
+    color: #fff;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    outline: none;
+    opacity: 1;
+    transition: opacity 0.6s ease;
+  }
+  #overlay.hidden { display: none; }
+  #overlay.faded { opacity: 0; }
+  #overlay:focus-visible #cta { outline: 2px solid rgba(255, 255, 255, 0.6); outline-offset: 10px; border-radius: 4px; }
+
+  #cta {
+    font-size: clamp(1.25rem, 4vw, 2.25rem);
+    letter-spacing: 0.02em;
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  #sub {
+    font-size: clamp(0.8rem, 2vw, 1.05rem);
+    color: rgba(255, 255, 255, 0.55);
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.45; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #cta { animation: none; }
+    #overlay { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="stage" width="960" height="720" role="img" aria-label="My Intro 2026 Late"></canvas>
+
+<div id="overlay" role="button" tabindex="0" aria-live="polite">
+  <div id="cta">Loading...</div>
+  <div id="sub"></div>
+</div>
+
+<script>
+'use strict';
+
+/* ============================================================================
+ * My Intro 2026 Late - JavaScript port
+ * SPDX-License-Identifier: MIT-0
+ * Copyright 2026 Stormwindsky
+ * ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+ * Stage and sprites (values taken from the original project.json)
+ * ------------------------------------------------------------------------ */
+const ASSETS = {
+  pfp:   'assets/pfp.svg',
+  znak:  'assets/znak.svg',
+  font:  'assets/TypeLightSans.ttf',
+  music: 'assets/intro-music.wav'
+};
+
+const STAGE_W = 480;
+const STAGE_H = 360;
+
+// Costume size and rotation center, in costume pixels.
+const SPRITES = {
+  pfp:  { w: 215.48058, h: 215.79537, rx: 107.74028999999999, ry: 107.897675,         x: 0, y: 0    },
+  znak: { w: 152.34319, h: 140.24591, rx: 76.17161171383734,  ry: 70.12293358943218,  x: 0, y: 0    },
+  logo: { w: 288.8675,  h: 55.46256,  rx: 143.85617051462629, ry: 23.066050612134347, x: 0, y: -137 }
+};
+
+/* ---------------------------------------------------------------------------
+ * Timeline (seconds after the start)
+ * The original used silent "wait" sounds as timers. Their exact lengths:
+ * ------------------------------------------------------------------------ */
+const SAMPLE_RATE      = 48000;
+const T_ZNAK_WAIT      = 105742 / SAMPLE_RATE;   // Znak: "wait"  -> then glides in
+const T_ZNAK_GLIDE     = 0.4;                    // Znak: glide 0.4 s to (0, 0)
+const T_ZNAK_WAIT2     = 125180 / SAMPLE_RATE;   // Znak: "wait2" -> broadcast "message1"
+const T_BLACKOUT       = 887923 / SAMPLE_RATE;   // Stage: "wait"  -> broadcast "black out"
+const MUSIC_DURATION   = 960233 / SAMPLE_RATE;   // Intro music length
+const FPS              = 30;                     // Scratch frame rate (effects are per frame)
+const ZNAK_START_X     = -401;
+
+// Per-second rates of the original per-frame loops
+const GHOST_FADE_RATE  = 5 * FPS;    // Transition: +/-5 ghost per frame
+const LOGO_APPEAR_RATE = 25 * FPS;   // Logo: -25 ghost per frame ("message1")
+const LOGO_HUE_RATE    = 4 * FPS;    // Logo: +4 color effect per frame, forever
+const TRANSITION_FRAMES = 50;        // Transition sprite is hidden after 50 frames
+
+const END_TIME = Math.max(MUSIC_DURATION, T_BLACKOUT + 100 / GHOST_FADE_RATE);
+
+/* ---------------------------------------------------------------------------
+ * DOM
+ * ------------------------------------------------------------------------ */
+const canvas  = document.getElementById('stage');
+const g       = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const ctaEl   = document.getElementById('cta');
+const subEl   = document.getElementById('sub');
+
+/* ---------------------------------------------------------------------------
+ * State
+ * ------------------------------------------------------------------------ */
+let state = 'loading';      // loading | ready | starting | playing | ended
+let wantStart = false;      // click received while still loading
+let scale = 2;              // render scale (canvas pixels per stage unit)
+let images = null;          // decoded SVG images
+let sprites = null;         // pre-rasterized sprites at the current scale
+let logo = null;            // logo pixel data at the current scale
+let musicBuffer = null;     // decoded music (Web Audio path)
+let musicEl = null;         // <audio> element (fallback path)
+let audioCtx = null;
+let run = null;             // current run: { src, ctx0, perf0, raf }
+let replayTimer = 0;
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+/* ---------------------------------------------------------------------------
+ * Asset loading
+ * ------------------------------------------------------------------------ */
+function loadSvg(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to load ' + url));
+    img.src = url;
+  });
+}
+
+async function loadFont() {
+  const face = new FontFace('TypeLightSans', 'url(' + ASSETS.font + ')');
+  await face.load();
+  document.fonts.add(face);
+}
+
+function decodeAudio(context, arrayBuffer) {
+  // Supports both the promise and the callback flavours of decodeAudioData.
+  return new Promise((resolve, reject) => {
+    const p = context.decodeAudioData(arrayBuffer, resolve, reject);
+    if (p && typeof p.catch === 'function') p.catch(reject);
+  });
+}
+
+// Preferred path: fetch + decode into memory (sample-accurate sync with the visuals).
+// This needs the page to be served over http(s), or a browser that allows
+// fetch() on local files. Otherwise we fall back to a plain <audio> element,
+// which also works when the file is simply double-clicked (file://).
+async function loadMusic() {
+  try {
+    const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!Offline) throw new Error('Web Audio is not supported');
+    if (location.protocol === 'file:') throw new Error('Local file: using the <audio> fallback');
+    const res = await fetch(ASSETS.music);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const bytes = await res.arrayBuffer();
+    // An offline context lets us decode before any user interaction.
+    musicBuffer = await decodeAudio(new Offline(2, 1, SAMPLE_RATE), bytes);
+  } catch (e) {
+    musicBuffer = null;
+    musicEl = new Audio();
+    musicEl.preload = 'auto';
+    musicEl.src = ASSETS.music;
+    await new Promise((resolve, reject) => {
+      musicEl.addEventListener('canplaythrough', resolve, { once: true });
+      musicEl.addEventListener('error', () => reject(new Error('Music failed to load')), { once: true });
+      setTimeout(resolve, 4000);      // do not wait forever on slow loads
+      musicEl.load();
+    });
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Rendering helpers
+ * ------------------------------------------------------------------------ */
+function rasterize(img, spr, s) {
+  const c = document.createElement('canvas');
+  c.width  = Math.ceil(spr.w * s);
+  c.height = Math.ceil(spr.h * s);
+  const cx = c.getContext('2d');
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(img, 0, 0, spr.w * s, spr.h * s);
+  return c;
+}
+
+// Draws a pre-rasterized sprite so that its rotation center sits at (x, y)
+// in Scratch coordinates (origin at the stage center, y pointing up).
+function blit(c, spr, x, y, alpha) {
+  if (alpha <= 0) return;
+  const s = scale;
+  g.globalAlpha = alpha;
+  g.drawImage(
+    c, 0, 0, spr.w * s, spr.h * s,
+    (STAGE_W / 2 + x - spr.rx) * s, (STAGE_H / 2 - y - spr.ry) * s, spr.w * s, spr.h * s
+  );
+  g.globalAlpha = 1;
+}
+
+/* ---------------------------------------------------------------------------
+ * Logo: the "Stormwindsky" text with its green -> red gradient, plus the
+ * Scratch "color" effect (hue rotation) re-implemented from scratch-render's
+ * fragment shader so the rainbow cycling looks identical.
+ * ------------------------------------------------------------------------ */
+const HSV_EPSILON = 1e-3;
+
+function rgbToHsv(r, gr, b) {
+  // Port of convertRGB2HSV() from scratch-render.
+  let p0, p1, p2, p3;
+  if (gr >= b) { p0 = gr; p1 = b;  p2 = 0;  p3 = -1 / 3; }
+  else         { p0 = b;  p1 = gr; p2 = -1; p3 = 2 / 3;  }
+  let q0, q1, q2, q3;
+  if (r >= p0) { q0 = r;  q1 = p1; q2 = p2; q3 = p0; }
+  else         { q0 = p0; q1 = p1; q2 = p3; q3 = r;  }
+  const d = q0 - Math.min(q3, q1);
+  return [
+    Math.abs(q2 + (q3 - q1) / (6 * d + HSV_EPSILON)),
+    d / (q0 + HSV_EPSILON),
+    q0
+  ];
+}
+
+function hsvChannel(h, offset, s, v) {
+  // One channel of convertHSV2RGB() from scratch-render.
+  let f = h + offset;
+  f -= Math.floor(f);
+  let p = Math.abs(f * 6 - 3) - 1;
+  p = p < 0 ? 0 : p > 1 ? 1 : p;
+  return v * (1 - s + s * p);
+}
+
+function buildLogo(s) {
+  const spr = SPRITES.logo;
+  const w = Math.ceil(spr.w * s);
+  const h = Math.ceil(spr.h * s);
+
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const cx = c.getContext('2d', { willReadFrequently: true });
+
+  // Same placement as the original SVG:
+  //   <g transform="translate(-96.14383,-156.93395)">
+  //     <text transform="translate(96.72156,193.33125) scale(1.15547,1.15547)" font-size="40">
+  cx.scale(s, s);
+  cx.translate(96.72156 - 96.14383, 193.33125 - 156.93395);
+  cx.scale(1.15547, 1.15547);
+
+  // Original gradient: userSpaceOnUse, vertical, with
+  //   gradientTransform="translate(-83.70755,-167.31828) scale(0.86545,0.86545)"
+  const gs = 0.86545;
+  const gy1 = 151.73433 * gs - 167.31828;
+  const gy2 = 207.19689 * gs - 167.31828;
+  const grad = cx.createLinearGradient(0, gy1, 0, gy2);
+  grad.addColorStop(0, '#098600');
+  grad.addColorStop(1, '#f90000');
+
+  cx.fillStyle = grad;
+  cx.font = '400 40px "TypeLightSans", sans-serif';
+  cx.textBaseline = 'alphabetic';
+  cx.textAlign = 'left';
+  if ('fontKerning' in cx) cx.fontKerning = 'normal';
+  cx.fillText('Stormwindsky', 0, 0);
+
+  const imageData = cx.getImageData(0, 0, w, h);
+  const px = imageData.data;
+
+  // Pre-compute HSV once; only the hue changes from frame to frame.
+  const MIN_LIGHTNESS = 0.11 / 2;
+  const MIN_SATURATION = 0.09;
+  const idx = [];
+  for (let i = 0; i < px.length; i += 4) if (px[i + 3] !== 0) idx.push(i);
+  const n = idx.length;
+  const offsets = new Uint32Array(n);
+  const H = new Float32Array(n);
+  const S = new Float32Array(n);
+  const V = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const i = idx[k];
+    offsets[k] = i;
+    let [hh, ss, vv] = rgbToHsv(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255);
+    // Scratch forces grayscale pixels to be slightly saturated so hue is visible.
+    if (vv < MIN_LIGHTNESS)      { hh = 0; ss = 1; vv = MIN_LIGHTNESS; }
+    else if (ss < MIN_SATURATION) { hh = 0; ss = MIN_SATURATION; }
+    H[k] = hh; S[k] = ss; V[k] = vv;
+  }
+
+  return { c, cx, imageData, offsets, H, S, V, n, lastShift: null };
+}
+
+function applyLogoHue(shift) {
+  // shift is a fraction of a full turn, in [0, 1).
+  if (logo.lastShift === shift) return;
+  logo.lastShift = shift;
+  const { imageData, offsets, H, S, V, n } = logo;
+  const px = imageData.data;
+  for (let k = 0; k < n; k++) {
+    let hh = H[k] + shift;
+    hh -= Math.floor(hh);
+    const ss = S[k], vv = V[k], i = offsets[k];
+    px[i]     = Math.round(255 * hsvChannel(hh, 0,     ss, vv));
+    px[i + 1] = Math.round(255 * hsvChannel(hh, 2 / 3, ss, vv));
+    px[i + 2] = Math.round(255 * hsvChannel(hh, 1 / 3, ss, vv));
+  }
+  logo.cx.putImageData(imageData, 0, 0);
+}
+
+/* ---------------------------------------------------------------------------
+ * Scene: draws the stage for a given time t (seconds since the start)
+ * ------------------------------------------------------------------------ */
+function drawScene(t) {
+  g.globalAlpha = 1;
+  g.fillStyle = '#000';                       // Stage backdrop (black)
+  g.fillRect(0, 0, canvas.width, canvas.height);
+
+  // "My pfp without Znak" - static at (0, 0)
+  blit(sprites.pfp, SPRITES.pfp, SPRITES.pfp.x, SPRITES.pfp.y, 1);
+
+  // "Znak" - waits, then glides in from x = -401 to x = 0 in 0.4 s
+  let zx;
+  if (t < T_ZNAK_WAIT)                    zx = ZNAK_START_X;
+  else if (t < T_ZNAK_WAIT + T_ZNAK_GLIDE) zx = ZNAK_START_X * (1 - (t - T_ZNAK_WAIT) / T_ZNAK_GLIDE);
+  else                                    zx = 0;
+  blit(sprites.znak, SPRITES.znak, zx, SPRITES.znak.y, 1);
+
+  // "Logo" - ghost effect 100 -> 0 once "message1" is received, rainbow hue forever
+  const logoGhost = t < T_ZNAK_WAIT2 ? 100 : clamp(100 - LOGO_APPEAR_RATE * (t - T_ZNAK_WAIT2), 0, 100);
+  if (logoGhost < 100) {
+    const hue = ((LOGO_HUE_RATE * t) % 200) / 200;
+    applyLogoHue(hue);
+    blit(logo.c, SPRITES.logo, SPRITES.logo.x, SPRITES.logo.y, 1 - logoGhost / 100);
+  }
+
+  // "Transition" - black cover: fades out at the start, fades in on "black out"
+  let cover = 0;
+  if (t < TRANSITION_FRAMES / FPS) cover = 1 - clamp(GHOST_FADE_RATE * t, 0, 100) / 100;
+  if (t >= T_BLACKOUT)             cover = clamp(GHOST_FADE_RATE * (t - T_BLACKOUT), 0, 100) / 100;
+  if (cover > 0) {
+    g.globalAlpha = cover;
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.globalAlpha = 1;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Canvas sizing: render at a multiple of 480x360 matching the display size
+ * ------------------------------------------------------------------------ */
+function fitCanvas(force) {
+  const cssWidth = canvas.getBoundingClientRect().width || STAGE_W;
+  const dpr = window.devicePixelRatio || 1;
+  const wanted = clamp(Math.ceil((cssWidth * dpr) / STAGE_W), 2, 4);
+  if (!force && wanted === scale && sprites) return;
+  scale = wanted;
+  canvas.width = STAGE_W * scale;
+  canvas.height = STAGE_H * scale;
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  if (images) {
+    sprites = {
+      pfp:  rasterize(images.pfp,  SPRITES.pfp,  scale),
+      znak: rasterize(images.znak, SPRITES.znak, scale)
+    };
+    logo = buildLogo(scale);
+    drawScene(state === 'playing' && run ? Math.max(0, currentTime()) : (state === 'ended' ? END_TIME : 0));
+  }
+}
+
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => fitCanvas(false), 120);
+});
+
+/* ---------------------------------------------------------------------------
+ * Audio + clock
+ * ------------------------------------------------------------------------ */
+function ensureAudioContext() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  if (!audioCtx) {
+    try { audioCtx = new AC({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' }); }
+    catch (e) { try { audioCtx = new AC(); } catch (e2) { audioCtx = null; } }
+  }
+  // Must be called inside the user gesture handler.
+  if (audioCtx && audioCtx.state !== 'running') {
+    const p = audioCtx.resume();
+    if (p && p.catch) p.catch(() => {});
+  }
+}
+
+function audioClock() {
+  // Time currently being heard, in audio-context seconds.
+  const base = audioCtx.currentTime - (audioCtx.outputLatency || 0);
+  if (audioCtx.getOutputTimestamp) {
+    const ts = audioCtx.getOutputTimestamp();
+    if (ts.performanceTime > 0 && ts.contextTime > 0) {
+      const est = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+      if (Math.abs(est - base) < 0.25) return est;
+    }
+  }
+  return base;
+}
+
+function currentTime() {
+  if (run.src && audioCtx && audioCtx.state === 'running') return audioClock() - run.ctx0;
+  return (performance.now() - run.perf0) / 1000;
+}
+
+/* ---------------------------------------------------------------------------
+ * Run control
+ * ------------------------------------------------------------------------ */
+function stopRun() {
+  if (!run) return;
+  cancelAnimationFrame(run.raf);
+  if (run.src) {
+    try { run.src.stop(); } catch (e) {}
+    try { run.src.disconnect(); } catch (e) {}
+  }
+  if (run.el) { try { run.el.pause(); } catch (e) {} }
+  run = null;
+}
+
+function frame() {
+  if (!run) return;
+  const t = Math.max(0, currentTime());
+  drawScene(t);
+  if (t >= END_TIME) { finish(); return; }
+  run.raf = requestAnimationFrame(frame);
+}
+
+function setOverlay(main, sub, visible) {
+  ctaEl.textContent = main;
+  subEl.textContent = sub || '';
+  overlay.classList.remove('faded');
+  overlay.classList.toggle('hidden', !visible);
+}
+
+function begin() {
+  stopRun();
+  clearTimeout(replayTimer);
+  logo.lastShift = null;
+
+  run = { src: null, el: null, ctx0: 0, perf0: 0, raf: 0 };
+  if (audioCtx && audioCtx.state === 'running' && musicBuffer) {
+    const src = audioCtx.createBufferSource();
+    src.buffer = musicBuffer;
+    src.connect(audioCtx.destination);
+    run.ctx0 = audioClock();
+    run.perf0 = performance.now();
+    src.start();
+    run.src = src;
+  } else if (musicEl) {
+    run.perf0 = performance.now();
+    run.el = musicEl;
+    try {
+      musicEl.currentTime = 0;
+      const p = musicEl.play();
+      // Re-anchor the clock on the real playback position once it has started.
+      if (p && p.then) p.then(() => {
+        if (run && run.el === musicEl) run.perf0 = performance.now() - musicEl.currentTime * 1000;
+      }).catch(() => {});
+    } catch (e) {}
+  } else {
+    run.perf0 = performance.now();
+  }
+
+  state = 'playing';
+  overlay.classList.add('hidden');
+  overlay.blur();
+  drawScene(0);
+  run.raf = requestAnimationFrame(frame);
+}
+
+function finish() {
+  stopRun();
+  state = 'ended';
+  drawScene(END_TIME);
+  // Replay hint appears softly after a short pause.
+  overlay.classList.add('faded');
+  overlay.classList.remove('hidden');
+  ctaEl.textContent = 'Click anywhere to replay';
+  subEl.textContent = '';
+  replayTimer = setTimeout(() => {
+    if (state === 'ended') overlay.classList.remove('faded');
+  }, 1200);
+}
+
+/* ---------------------------------------------------------------------------
+ * User activation (required by browsers before any sound can play)
+ * ------------------------------------------------------------------------ */
+async function activate() {
+  if (state === 'loading') { wantStart = true; ensureAudioContext(); return; }
+  if (state !== 'ready' && state !== 'ended') return;
+  state = 'starting';
+  ensureAudioContext();           // synchronous, inside the user gesture
+  if (audioCtx && audioCtx.state !== 'running') {
+    try {
+      await Promise.race([audioCtx.resume(), new Promise((r) => setTimeout(r, 1000))]);
+    } catch (e) { /* run without sound */ }
+  }
+  begin();
+}
+
+overlay.addEventListener('click', activate);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') {
+    if (state === 'ready' || state === 'ended' || state === 'loading') {
+      e.preventDefault();
+      activate();
+    }
+  }
+});
+
+/* ---------------------------------------------------------------------------
+ * Boot
+ * ------------------------------------------------------------------------ */
+async function init() {
+  try {
+    fitCanvas(true);
+    await loadFont();
+    const [pfp, znak] = await Promise.all([loadSvg(ASSETS.pfp), loadSvg(ASSETS.znak)]);
+    images = { pfp, znak };
+    fitCanvas(true);
+
+    let soundNote = 'Sound on for the full experience';
+    try {
+      await loadMusic();
+    } catch (e) {
+      console.warn('Music could not be decoded:', e);
+      soundNote = 'Audio is not available in this browser';
+    }
+
+    state = 'ready';
+    drawScene(0);
+    setOverlay('Click anywhere to start', soundNote, true);
+    overlay.focus({ preventScroll: true });
+    if (wantStart) activate();
+  } catch (err) {
+    console.error(err);
+    setOverlay('Sorry, this intro could not be loaded', 'Please try a recent browser', true);
+  }
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+</script>
+
+</body>
+</html>
