@@ -66,6 +66,33 @@
     font-size: clamp(0.8rem, 2vw, 1.05rem);
     color: rgba(255, 255, 255, 0.55);
   }
+
+  /* Bouton SKIP */
+  #skip-btn {
+    position: fixed;
+    bottom: 1.5rem;
+    right: 1.5rem;
+    z-index: 20;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.75);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 6px;
+    padding: 0.55rem 1.2rem;
+    font-family: inherit;
+    font-size: 0.95rem;
+    letter-spacing: 0.1em;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  }
+  #skip-btn:hover, #skip-btn:focus-visible {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.6);
+    outline: none;
+  }
+
   @keyframes pulse {
     0%, 100% { opacity: 1; }
     50%      { opacity: 0.45; }
@@ -85,6 +112,8 @@
   <div id="sub"></div>
 </div>
 
+<button id="skip-btn" type="button" aria-label="Skip intro">SKIP</button>
+
 <script>
 'use strict';
 
@@ -94,14 +123,16 @@
  * Copyright 2026 Stormwindsky
  * ========================================================================== */
 
+const REDIRECT_URL = 'https://www.stormwindsky.com/main';
+
 /* ---------------------------------------------------------------------------
- * Stage and sprites (values taken from the original project.json)
+ * Stage and sprites (tous les fichiers à la racine avec index.html)
  * ------------------------------------------------------------------------ */
 const ASSETS = {
-  pfp:   'assets/pfp.svg',
-  znak:  'assets/znak.svg',
-  font:  'assets/TypeLightSans.ttf',
-  music: 'assets/intro-music.wav'
+  pfp:   'pfp.svg',
+  znak:  'znak.svg',
+  font:  'TypeLightSans.ttf',
+  music: 'intro-music.wav'
 };
 
 const STAGE_W = 480;
@@ -116,22 +147,20 @@ const SPRITES = {
 
 /* ---------------------------------------------------------------------------
  * Timeline (seconds after the start)
- * The original used silent "wait" sounds as timers. Their exact lengths:
  * ------------------------------------------------------------------------ */
-const SAMPLE_RATE      = 48000;
-const T_ZNAK_WAIT      = 105742 / SAMPLE_RATE;   // Znak: "wait"  -> then glides in
-const T_ZNAK_GLIDE     = 0.4;                    // Znak: glide 0.4 s to (0, 0)
-const T_ZNAK_WAIT2     = 125180 / SAMPLE_RATE;   // Znak: "wait2" -> broadcast "message1"
-const T_BLACKOUT       = 887923 / SAMPLE_RATE;   // Stage: "wait"  -> broadcast "black out"
-const MUSIC_DURATION   = 960233 / SAMPLE_RATE;   // Intro music length
-const FPS              = 30;                     // Scratch frame rate (effects are per frame)
-const ZNAK_START_X     = -401;
+const SAMPLE_RATE       = 48000;
+const T_ZNAK_WAIT       = 105742 / SAMPLE_RATE;
+const T_ZNAK_GLIDE      = 0.4;
+const T_ZNAK_WAIT2      = 125180 / SAMPLE_RATE;
+const T_BLACKOUT        = 887923 / SAMPLE_RATE;
+const MUSIC_DURATION    = 960233 / SAMPLE_RATE;
+const FPS               = 30;
+const ZNAK_START_X      = -401;
 
-// Per-second rates of the original per-frame loops
-const GHOST_FADE_RATE  = 5 * FPS;    // Transition: +/-5 ghost per frame
-const LOGO_APPEAR_RATE = 25 * FPS;   // Logo: -25 ghost per frame ("message1")
-const LOGO_HUE_RATE    = 4 * FPS;    // Logo: +4 color effect per frame, forever
-const TRANSITION_FRAMES = 50;        // Transition sprite is hidden after 50 frames
+const GHOST_FADE_RATE   = 5 * FPS;
+const LOGO_APPEAR_RATE  = 25 * FPS;
+const LOGO_HUE_RATE     = 4 * FPS;
+const TRANSITION_FRAMES = 50;
 
 const END_TIME = Math.max(MUSIC_DURATION, T_BLACKOUT + 100 / GHOST_FADE_RATE);
 
@@ -143,23 +172,33 @@ const g       = canvas.getContext('2d');
 const overlay = document.getElementById('overlay');
 const ctaEl   = document.getElementById('cta');
 const subEl   = document.getElementById('sub');
+const skipBtn = document.getElementById('skip-btn');
 
 /* ---------------------------------------------------------------------------
  * State
  * ------------------------------------------------------------------------ */
-let state = 'loading';      // loading | ready | starting | playing | ended
-let wantStart = false;      // click received while still loading
-let scale = 2;              // render scale (canvas pixels per stage unit)
-let images = null;          // decoded SVG images
-let sprites = null;         // pre-rasterized sprites at the current scale
-let logo = null;            // logo pixel data at the current scale
-let musicBuffer = null;     // decoded music (Web Audio path)
-let musicEl = null;         // <audio> element (fallback path)
+let state = 'loading';
+let wantStart = false;
+let scale = 2;
+let images = null;
+let sprites = null;
+let logo = null;
+let musicBuffer = null;
+let musicEl = null;
 let audioCtx = null;
-let run = null;             // current run: { src, ctx0, perf0, raf }
-let replayTimer = 0;
+let run = null;
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+function goToMain() {
+  stopRun();
+  window.location.href = REDIRECT_URL;
+}
+
+skipBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  goToMain();
+});
 
 /* ---------------------------------------------------------------------------
  * Asset loading
@@ -180,17 +219,12 @@ async function loadFont() {
 }
 
 function decodeAudio(context, arrayBuffer) {
-  // Supports both the promise and the callback flavours of decodeAudioData.
   return new Promise((resolve, reject) => {
     const p = context.decodeAudioData(arrayBuffer, resolve, reject);
     if (p && typeof p.catch === 'function') p.catch(reject);
   });
 }
 
-// Preferred path: fetch + decode into memory (sample-accurate sync with the visuals).
-// This needs the page to be served over http(s), or a browser that allows
-// fetch() on local files. Otherwise we fall back to a plain <audio> element,
-// which also works when the file is simply double-clicked (file://).
 async function loadMusic() {
   try {
     const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -199,7 +233,6 @@ async function loadMusic() {
     const res = await fetch(ASSETS.music);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const bytes = await res.arrayBuffer();
-    // An offline context lets us decode before any user interaction.
     musicBuffer = await decodeAudio(new Offline(2, 1, SAMPLE_RATE), bytes);
   } catch (e) {
     musicBuffer = null;
@@ -209,7 +242,7 @@ async function loadMusic() {
     await new Promise((resolve, reject) => {
       musicEl.addEventListener('canplaythrough', resolve, { once: true });
       musicEl.addEventListener('error', () => reject(new Error('Music failed to load')), { once: true });
-      setTimeout(resolve, 4000);      // do not wait forever on slow loads
+      setTimeout(resolve, 4000);
       musicEl.load();
     });
   }
@@ -228,8 +261,6 @@ function rasterize(img, spr, s) {
   return c;
 }
 
-// Draws a pre-rasterized sprite so that its rotation center sits at (x, y)
-// in Scratch coordinates (origin at the stage center, y pointing up).
 function blit(c, spr, x, y, alpha) {
   if (alpha <= 0) return;
   const s = scale;
@@ -242,14 +273,11 @@ function blit(c, spr, x, y, alpha) {
 }
 
 /* ---------------------------------------------------------------------------
- * Logo: the "Stormwindsky" text with its green -> red gradient, plus the
- * Scratch "color" effect (hue rotation) re-implemented from scratch-render's
- * fragment shader so the rainbow cycling looks identical.
+ * Logo
  * ------------------------------------------------------------------------ */
 const HSV_EPSILON = 1e-3;
 
 function rgbToHsv(r, gr, b) {
-  // Port of convertRGB2HSV() from scratch-render.
   let p0, p1, p2, p3;
   if (gr >= b) { p0 = gr; p1 = b;  p2 = 0;  p3 = -1 / 3; }
   else         { p0 = b;  p1 = gr; p2 = -1; p3 = 2 / 3;  }
@@ -265,7 +293,6 @@ function rgbToHsv(r, gr, b) {
 }
 
 function hsvChannel(h, offset, s, v) {
-  // One channel of convertHSV2RGB() from scratch-render.
   let f = h + offset;
   f -= Math.floor(f);
   let p = Math.abs(f * 6 - 3) - 1;
@@ -283,15 +310,10 @@ function buildLogo(s) {
   c.height = h;
   const cx = c.getContext('2d', { willReadFrequently: true });
 
-  // Same placement as the original SVG:
-  //   <g transform="translate(-96.14383,-156.93395)">
-  //     <text transform="translate(96.72156,193.33125) scale(1.15547,1.15547)" font-size="40">
   cx.scale(s, s);
   cx.translate(96.72156 - 96.14383, 193.33125 - 156.93395);
   cx.scale(1.15547, 1.15547);
 
-  // Original gradient: userSpaceOnUse, vertical, with
-  //   gradientTransform="translate(-83.70755,-167.31828) scale(0.86545,0.86545)"
   const gs = 0.86545;
   const gy1 = 151.73433 * gs - 167.31828;
   const gy2 = 207.19689 * gs - 167.31828;
@@ -309,7 +331,6 @@ function buildLogo(s) {
   const imageData = cx.getImageData(0, 0, w, h);
   const px = imageData.data;
 
-  // Pre-compute HSV once; only the hue changes from frame to frame.
   const MIN_LIGHTNESS = 0.11 / 2;
   const MIN_SATURATION = 0.09;
   const idx = [];
@@ -323,7 +344,6 @@ function buildLogo(s) {
     const i = idx[k];
     offsets[k] = i;
     let [hh, ss, vv] = rgbToHsv(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255);
-    // Scratch forces grayscale pixels to be slightly saturated so hue is visible.
     if (vv < MIN_LIGHTNESS)      { hh = 0; ss = 1; vv = MIN_LIGHTNESS; }
     else if (ss < MIN_SATURATION) { hh = 0; ss = MIN_SATURATION; }
     H[k] = hh; S[k] = ss; V[k] = vv;
@@ -333,7 +353,6 @@ function buildLogo(s) {
 }
 
 function applyLogoHue(shift) {
-  // shift is a fraction of a full turn, in [0, 1).
   if (logo.lastShift === shift) return;
   logo.lastShift = shift;
   const { imageData, offsets, H, S, V, n } = logo;
@@ -350,24 +369,21 @@ function applyLogoHue(shift) {
 }
 
 /* ---------------------------------------------------------------------------
- * Scene: draws the stage for a given time t (seconds since the start)
+ * Scene
  * ------------------------------------------------------------------------ */
 function drawScene(t) {
   g.globalAlpha = 1;
-  g.fillStyle = '#000';                       // Stage backdrop (black)
+  g.fillStyle = '#000';
   g.fillRect(0, 0, canvas.width, canvas.height);
 
-  // "My pfp without Znak" - static at (0, 0)
   blit(sprites.pfp, SPRITES.pfp, SPRITES.pfp.x, SPRITES.pfp.y, 1);
 
-  // "Znak" - waits, then glides in from x = -401 to x = 0 in 0.4 s
   let zx;
   if (t < T_ZNAK_WAIT)                    zx = ZNAK_START_X;
   else if (t < T_ZNAK_WAIT + T_ZNAK_GLIDE) zx = ZNAK_START_X * (1 - (t - T_ZNAK_WAIT) / T_ZNAK_GLIDE);
   else                                    zx = 0;
   blit(sprites.znak, SPRITES.znak, zx, SPRITES.znak.y, 1);
 
-  // "Logo" - ghost effect 100 -> 0 once "message1" is received, rainbow hue forever
   const logoGhost = t < T_ZNAK_WAIT2 ? 100 : clamp(100 - LOGO_APPEAR_RATE * (t - T_ZNAK_WAIT2), 0, 100);
   if (logoGhost < 100) {
     const hue = ((LOGO_HUE_RATE * t) % 200) / 200;
@@ -375,7 +391,6 @@ function drawScene(t) {
     blit(logo.c, SPRITES.logo, SPRITES.logo.x, SPRITES.logo.y, 1 - logoGhost / 100);
   }
 
-  // "Transition" - black cover: fades out at the start, fades in on "black out"
   let cover = 0;
   if (t < TRANSITION_FRAMES / FPS) cover = 1 - clamp(GHOST_FADE_RATE * t, 0, 100) / 100;
   if (t >= T_BLACKOUT)             cover = clamp(GHOST_FADE_RATE * (t - T_BLACKOUT), 0, 100) / 100;
@@ -388,7 +403,7 @@ function drawScene(t) {
 }
 
 /* ---------------------------------------------------------------------------
- * Canvas sizing: render at a multiple of 480x360 matching the display size
+ * Canvas sizing
  * ------------------------------------------------------------------------ */
 function fitCanvas(force) {
   const cssWidth = canvas.getBoundingClientRect().width || STAGE_W;
@@ -426,7 +441,6 @@ function ensureAudioContext() {
     try { audioCtx = new AC({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' }); }
     catch (e) { try { audioCtx = new AC(); } catch (e2) { audioCtx = null; } }
   }
-  // Must be called inside the user gesture handler.
   if (audioCtx && audioCtx.state !== 'running') {
     const p = audioCtx.resume();
     if (p && p.catch) p.catch(() => {});
@@ -434,7 +448,6 @@ function ensureAudioContext() {
 }
 
 function audioClock() {
-  // Time currently being heard, in audio-context seconds.
   const base = audioCtx.currentTime - (audioCtx.outputLatency || 0);
   if (audioCtx.getOutputTimestamp) {
     const ts = audioCtx.getOutputTimestamp();
@@ -482,7 +495,6 @@ function setOverlay(main, sub, visible) {
 
 function begin() {
   stopRun();
-  clearTimeout(replayTimer);
   logo.lastShift = null;
 
   run = { src: null, el: null, ctx0: 0, perf0: 0, raf: 0 };
@@ -500,7 +512,6 @@ function begin() {
     try {
       musicEl.currentTime = 0;
       const p = musicEl.play();
-      // Re-anchor the clock on the real playback position once it has started.
       if (p && p.then) p.then(() => {
         if (run && run.el === musicEl) run.perf0 = performance.now() - musicEl.currentTime * 1000;
       }).catch(() => {});
@@ -520,24 +531,17 @@ function finish() {
   stopRun();
   state = 'ended';
   drawScene(END_TIME);
-  // Replay hint appears softly after a short pause.
-  overlay.classList.add('faded');
-  overlay.classList.remove('hidden');
-  ctaEl.textContent = 'Click anywhere to replay';
-  subEl.textContent = '';
-  replayTimer = setTimeout(() => {
-    if (state === 'ended') overlay.classList.remove('faded');
-  }, 1200);
+  goToMain();
 }
 
 /* ---------------------------------------------------------------------------
- * User activation (required by browsers before any sound can play)
+ * User activation
  * ------------------------------------------------------------------------ */
 async function activate() {
   if (state === 'loading') { wantStart = true; ensureAudioContext(); return; }
   if (state !== 'ready' && state !== 'ended') return;
   state = 'starting';
-  ensureAudioContext();           // synchronous, inside the user gesture
+  ensureAudioContext();
   if (audioCtx && audioCtx.state !== 'running') {
     try {
       await Promise.race([audioCtx.resume(), new Promise((r) => setTimeout(r, 1000))]);
