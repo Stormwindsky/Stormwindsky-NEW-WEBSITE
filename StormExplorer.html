@@ -956,7 +956,7 @@
         const modal = document.getElementById('skin-modal-overlay');
         const iframe = document.getElementById('skinModalIframe');
         const encodedSkinUrl = encodeURIComponent(skinUrl);
-        iframe.src = `[https://www.stormwindsky.com/Public_Domain_Scripts_things/Made%20by%20me/Neutral/3D%20Skin%20Viewer.html?skin=$](https://www.stormwindsky.com/Public_Domain_Scripts_things/Made%20by%20me/Neutral/3D%20Skin%20Viewer.html?skin=$){encodedSkinUrl}`;
+        iframe.src = `https://www.stormwindsky.com/Public_Domain_Scripts_things/Made%20by%20me/Neutral/3D%20Skin%20Viewer.html?skin=${encodedSkinUrl}`;
         modal.style.display = 'flex';
     }
 
@@ -964,7 +964,7 @@
         const modal = document.getElementById('skin-modal-overlay');
         const iframe = document.getElementById('skinModalIframe');
         const encodedNbtUrl = encodeURIComponent(nbtUrl);
-        iframe.src = `[https://www.stormwindsky.com/Public_Domain_Scripts_things/Made%20by%20me/Neutral/NBT%20Viewer%20Online.html?url=$](https://www.stormwindsky.com/Public_Domain_Scripts_things/Made%20by%20me/Neutral/NBT%20Viewer%20Online.html?url=$){encodedNbtUrl}`;
+        iframe.src = `https://www.stormwindsky.com/Public_Domain_Scripts_things/Made%20by%20me/Neutral/NBT%20Viewer%20Online.html?url=${encodedNbtUrl}`;
         modal.style.display = 'flex';
     }
 
@@ -1327,7 +1327,7 @@
             let nbtRawUrl = GITHUB_RAW_REF + encodeURI(item.path);
 
             if (currentMode === 'files') {
-                url = `[https://stormwindsky.github.io/Stormwindsky-NEW-WEBSITE/$](https://stormwindsky.github.io/Stormwindsky-NEW-WEBSITE/$){encodeURI(item.path)}`;
+                url = 'https://www.stormwindsky.com/' + encodeURI(item.path);
             } else {
                 url = RAW_BASE + encodeURI(item.path);
             }
