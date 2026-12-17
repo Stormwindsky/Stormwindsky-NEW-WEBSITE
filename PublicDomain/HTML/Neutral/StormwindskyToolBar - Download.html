@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>StormwindskyToolBar - Official Download Portal</title>
+    <!-- JSZip Library (MIT License) to build the .xpi/.zip archive in the browser -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        /* Retro 2006 Style - Public Domain / MIT-0 compatible CSS */
+        body {
+            background-color: #d4d0c8;
+            background-image: linear-gradient(180deg, #3a6ea5 0%, #6899d0 120px, #d4d0c8 120px);
+            background-repeat: no-repeat;
+            font-family: Verdana, Tahoma, Arial, sans-serif;
+            font-size: 11px;
+            color: #000000;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            width: 680px;
+            margin: 0 auto;
+            background-color: #ffffff;
+            border: 2px solid #003399;
+            box-shadow: 4px 4px 0px #404040;
+        }
+
+        .header {
+            background: linear-gradient(180deg, #0058ee 0%, #3593ff 100%);
+            color: #ffffff;
+            padding: 15px 20px;
+            border-bottom: 3px solid #ffcc00;
+        }
+
+        .header h1 {
+            margin: 0;
+            font-size: 22px;
+            font-family: "Trebuchet MS", Tahoma, sans-serif;
+            text-shadow: 2px 2px 0px #002266;
+            letter-spacing: 1px;
+        }
+
+        .header p {
+            margin: 4px 0 0 0;
+            font-size: 11px;
+            color: #e6f2ff;
+        }
+
+        .content {
+            padding: 15px 20px;
+        }
+
+        .info-box {
+            background-color: #ffffe1;
+            border: 1px solid #999966;
+            padding: 10px;
+            margin-bottom: 15px;
+        }
+
+        .panel {
+            background-color: #ece9d8;
+            border-top: 2px solid #ffffff;
+            border-left: 2px solid #ffffff;
+            border-right: 2px solid #808080;
+            border-bottom: 2px solid #808080;
+            padding: 15px;
+            text-align: center;
+            margin-bottom: 15px;
+        }
+
+        .btn-download {
+            font-family: Tahoma, Arial, sans-serif;
+            font-size: 14px;
+            font-weight: bold;
+            color: #000000;
+            background: linear-gradient(180deg, #ffffff 0%, #e1e1e1 50%, #cccccc 100%);
+            border-top: 2px solid #ffffff;
+            border-left: 2px solid #ffffff;
+            border-right: 2px solid #404040;
+            border-bottom: 2px solid #404040;
+            padding: 10px 25px;
+            cursor: pointer;
+        }
+
+        .btn-download:hover {
+            background: linear-gradient(180deg, #fffbe6 0%, #ffe8a3 50%, #ffd24d 100%);
+            border-color: #806600;
+        }
+
+        .btn-download:active {
+            border-top: 2px solid #404040;
+            border-left: 2px solid #404040;
+            border-right: 2px solid #ffffff;
+            border-bottom: 2px solid #ffffff;
+        }
+
+        .btn-download:disabled {
+            color: #808080;
+            cursor: wait;
+        }
+
+        #status-log {
+            margin-top: 12px;
+            background-color: #000000;
+            color: #00ff00;
+            font-family: "Courier New", Courier, monospace;
+            font-size: 11px;
+            text-align: left;
+            padding: 8px;
+            height: 110px;
+            overflow-y: auto;
+            border: 2px inset #808080;
+        }
+
+        .links-box {
+            border: 1px solid #003399;
+            background-color: #f0f5ff;
+            padding: 10px;
+            margin-bottom: 15px;
+        }
+
+        .links-box a {
+            color: #0000cc;
+            text-decoration: underline;
+            font-weight: bold;
+        }
+
+        .links-box a:hover {
+            color: #ff6600;
+        }
+
+        .license-box {
+            font-size: 10px;
+            color: #333333;
+            border-top: 1px dashed #808080;
+            padding-top: 10px;
+            line-height: 1.5;
+        }
+
+        .footer {
+            background-color: #ece9d8;
+            border-top: 1px solid #808080;
+            padding: 8px 15px;
+            text-align: center;
+            font-size: 10px;
+            color: #555555;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- Header -->
+    <div class="header">
+        <h1>&#9733; StormwindskyToolBar &#9733;</h1>
+        <p>&#9658; Official Browser Toolbar Download Center &amp; Auto-Packager</p>
+    </div>
+
+    <!-- Main Content -->
+    <div class="content">
+        <div class="info-box">
+            <strong>&#9632; Welcome!</strong> Click the button below to automatically build and download the latest package of <strong>StormwindskyToolBar</strong> directly from the repository.<br>
+            The packager reads the custom configuration file (<code>MyNameis.ezyeah</code>), parses the <code>Rename</code> rule, excludes the config file, and generates your ready-to-use package.
+        </div>
+
+        <!-- Download Panel -->
+        <div class="panel">
+            <button id="downloadBtn" class="btn-download" onclick="startBuild()">
+                &#9660; Download StormwindskyToolBar &#9660;
+            </button>
+            <div id="status-log">&gt; System ready. Waiting for user input...</div>
+        </div>
+
+        <!-- Source Code Link -->
+        <div class="links-box">
+            <strong>&#9658; Source Code Repository:</strong><br>
+            <a href="https://github.com/Stormwindsky/StormwindskyToolbar" target="_blank" rel="noopener noreferrer">
+                https://github.com/Stormwindsky/StormwindskyToolbar
+            </a>
+        </div>
+
+        <!-- Licensing Information -->
+        <div class="license-box">
+            <strong>&#9632; Licensing Information:</strong><br>
+            &bull; The <strong>source code</strong> of StormwindskyToolBar is licensed under <strong>0BSD</strong> and <strong>MIT-0</strong>.<br>
+            &bull; The <strong>assets</strong> of StormwindskyToolBar are licensed exclusively under <strong>CC0 1.0</strong>.
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+        StormwindskyToolBar Web Portal &bull; Best viewed in 1024x768 resolution
+    </div>
+</div>
+
+<script>
+    const CONFIG_URL = "https://raw.githubusercontent.com/Stormwindsky/StormwindskyToolbar/refs/heads/main/MyNameis.ezyeah";
+    const GITHUB_API_URL = "https://api.github.com/repos/Stormwindsky/StormwindskyToolbar/contents/?ref=main";
+
+    function log(msg) {
+        const logBox = document.getElementById("status-log");
+        logBox.innerHTML += "<br>&gt; " + msg;
+        logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function parseEzyeah(text) {
+        const lines = text.split(/\r?\n/);
+        for (let line of lines) {
+            // Strip inline comments (# or // or ;)
+            let cleanLine = line.replace(/(#|\/\/|;).*$/, "").trim();
+            if (!cleanLine) continue;
+
+            // Look for "Rename = (NAME).(FORMAT)"
+            const match = cleanLine.match(/^Rename\s*=\s*(.+)$/i);
+            if (match && match[1]) {
+                return match[1].trim();
+            }
+        }
+        return null;
+    }
+
+    async function fetchDirectoryFiles(url, zipFolder, basePath = "") {
+        const response = await fetch(url);
+        if (!response.ok) {
+            throw new Error("Failed to fetch repository contents: " + response.statusText);
+        }
+        const items = await response.json();
+
+        for (const item of items) {
+            // Exclude MyNameis.ezyeah (case-insensitive check)
+            if (item.name.toLowerCase() === "mynameis.ezyeah") {
+                log("Skipping excluded file: " + item.name);
+                continue;
+            }
+
+            if (item.type === "file") {
+                log("Fetching: " + (basePath ? basePath + "/" : "") + item.name);
+                const fileResp = await fetch(item.download_url);
+                if (!fileResp.ok) {
+                    throw new Error("Failed to download file: " + item.name);
+                }
+                const blob = await fileResp.blob();
+                zipFolder.file(item.name, blob);
+            } else if (item.type === "dir") {
+                const subFolder = zipFolder.folder(item.name);
+                const nextPath = basePath ? basePath + "/" + item.name : item.name;
+                await fetchDirectoryFiles(item.url, subFolder, nextPath);
+            }
+        }
+    }
+
+    async function startBuild() {
+        const btn = document.getElementById("downloadBtn");
+        btn.disabled = true;
+        document.getElementById("status-log").innerHTML = "&gt; Starting build process...";
+
+        try {
+            // Step 1: Check MyNameis.ezyeah
+            log("Reading configuration from MyNameis.ezyeah...");
+            const configResp = await fetch(CONFIG_URL);
+            if (!configResp.ok) {
+                throw new Error("Could not fetch MyNameis.ezyeah (HTTP " + configResp.status + ")");
+            }
+            const configText = await configResp.text();
+
+            // Step 2: Parse the Rename directive
+            const outputFilename = parseEzyeah(configText);
+            if (!outputFilename) {
+                throw new Error("Could not find a valid 'Rename = ...' directive in MyNameis.ezyeah.");
+            }
+            log("Target filename detected: " + outputFilename);
+
+            // Step 3: Download repository files into a ZIP structure (without MyNameis.ezyeah)
+            log("Connecting to GitHub repository...");
+            const zip = new JSZip();
+            await fetchDirectoryFiles(GITHUB_API_URL, zip);
+
+            // Step 4: Generate the ZIP archive and trigger download with the renamed extension (.xpi)
+            log("Compressing package as " + outputFilename + "...");
+            const content = await zip.generateAsync({ type: "blob" });
+
+            const downloadUrl = URL.createObjectURL(content);
+            const a = document.createElement("a");
+            a.href = downloadUrl;
+            a.download = outputFilename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(downloadUrl);
+
+            log("SUCCESS! Download started: " + outputFilename);
+        } catch (err) {
+            log("ERROR: " + err.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+</script>
+
+</body>
+</html>
