@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SB3 to HD Video</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;padding:20px;background:#17142b;color:#f4f2ff;font:16px system-ui,sans-serif}
+main{max-width:760px;margin:auto}
+#drop{display:block;border:3px dashed #ffab19;border-radius:14px;padding:30px;text-align:center;cursor:pointer}
+#drop.over,#drop:focus-within{background:#2b2550}
+#file{position:absolute;opacity:0;width:1px}
+.row{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0;align-items:center}
+select,input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid #6a5fb0;background:#241f42;color:inherit}
+input[type=number]{width:90px}
+button{background:#ffab19;color:#201500;font-weight:700;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+canvas{width:100%;background:#000;border-radius:10px}
+progress{width:100%}
+#status{white-space:pre-line}
+a{color:#ffcf70;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<h1>🎬 SB3 to HD Video</h1>
+<label id="drop">📂 Drop your .sb3 file here, or click to choose one<input type="file" id="file" accept=".sb3"></label>
+<div class="row">
+  <label>Quality <select id="quality"><option value="1080">1080p</option><option value="720">720p</option></select></label>
+  <label>Max length (seconds) <input type="number" id="max" value="300" min="1"></label>
+  <button id="go" disabled>⏺ Record video</button>
+  <button id="stop" disabled>⏹ Stop and save</button>
+</div>
+<p id="status" role="status">Recording runs in real time. Keep this tab visible (it pauses if you switch away).</p>
+<progress id="bar" value="0" max="1"></progress>
+<canvas id="cv" width="1920" height="1080"></canvas>
+<p id="out"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),g=cv.getContext('2d',{alpha:false});
+const AC=new (window.AudioContext||window.webkitAudioContext)();
+let project,files,images=new Map(),sounds=new Map(),stopNow=false,busy=false,lastUrl;
+
+/* ZIP: read the central directory (reliable with every .sb3) */
+async function unzip(file){
+  const buf=await file.arrayBuffer(),d=new DataView(buf),td=new TextDecoder(),out=new Map();
+  let e=buf.byteLength-22;
+  while(e>=0&&d.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw Error('This is not a valid .sb3 file.');
+  let p=d.getUint32(e+16,true);
+  for(let i=d.getUint16(e+10,true);i>0;i--){
+    const method=d.getUint16(p+10,true),size=d.getUint32(p+20,true),n=d.getUint16(p+28,true),local=d.getUint32(p+42,true);
+    const name=td.decode(new Uint8Array(buf,p+46,n));
+    const start=local+30+d.getUint16(local+26,true)+d.getUint16(local+28,true);
+    let data=new Uint8Array(buf.slice(start,start+size));
+    if(method===8)data=new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    out.set(name,data);
+    p+=46+n+d.getUint16(p+30,true)+d.getUint16(p+32,true);
+  }
+  return out;
+}
+
+/* Many Scratch sounds are ADPCM WAV, which browsers cannot always decode */
+function adpcm(bytes){
+  const d=new DataView(bytes.buffer);let p=12,rate,block,fmt,out=[];
+  const steps=[7];for(let v=7;steps.length<89;){v=v*1.1;steps.push(Math.min(32767,Math.round(v)));}
+  const idx=[-1,-1,-1,-1,2,4,6,8];
+  while(p+8<=d.byteLength){
+    const id=d.getUint32(p),len=d.getUint32(p+4,true);p+=8;
+    if(id===0x666d7420){fmt=d.getUint16(p,true);rate=d.getUint32(p+4,true);block=d.getUint16(p+12,true);}
+    if(id===0x64617461&&fmt===17)for(let b=p;b+4<=Math.min(p+len,d.byteLength);b+=block){
+      let s=d.getInt16(b,true),i=d.getUint8(b+2);out.push(s/32768);
+      for(let j=b+4;j<Math.min(b+block,d.byteLength);j++)for(const n of [d.getUint8(j)&15,d.getUint8(j)>>4]){
+        const st=steps[i];let diff=st>>3;
+        if(n&4)diff+=st;if(n&2)diff+=st>>1;if(n&1)diff+=st>>2;
+        s=Math.max(-32768,Math.min(32767,s+(n&8?-diff:diff)));
+        i=Math.max(0,Math.min(88,i+idx[n&7]));out.push(s/32768);
+      }
+    }
+    p+=len+(len&1);
+  }
+  const a=AC.createBuffer(1,out.length,rate);a.getChannelData(0).set(out);return a;
+}
+
+const key=a=>a.md5ext||a.assetId+'.'+a.dataFormat;
+async function load(file){
+  if(busy||!file)return;
+  $('go').disabled=true;$('out').textContent='';$('status').textContent='⏳ Loading…';
+  try{
+    files=await unzip(file);
+    project=JSON.parse(new TextDecoder().decode(files.get('project.json')));
+    images=new Map();sounds=new Map();let missing=0;
+    for(const t of project.targets){
+      for(const c of t.costumes){
+        const k=key(c);if(images.has(k))continue;
+        const img=new Image();
+        img.src=URL.createObjectURL(new Blob([files.get(k)],{type:c.dataFormat==='svg'?'image/svg+xml':'image/'+c.dataFormat}));
+        try{await img.decode();images.set(k,img);}catch{missing++;}
+      }
+      for(const s of t.sounds){
+        const k=key(s);if(sounds.has(k))continue;
+        try{sounds.set(k,await AC.decodeAudioData(files.get(k).slice().buffer));}
+        catch{try{sounds.set(k,adpcm(files.get(k).slice()));}catch{missing++;}}
+      }
+    }
+    makeSim().draw();
+    $('go').disabled=false;
+    $('status').textContent=`✅ Ready: ${project.targets.length-1} sprites, ${images.size} costumes, ${sounds.size} sounds.`+(missing?`\n⚠️ ${missing} empty or unreadable assets were skipped.`:'');
+  }catch(err){$('status').textContent='❌ '+err.message;}
+}
+
+/* Scratch engine, 30 steps per second like Scratch */
+function makeSim(dest){
+  let threads=[],tick=0,sprites=[];const playing=new Set(),unknown=new Set();
+  const all=project.targets.map(t=>({...t,variables:structuredClone(t.variables),fx:{},snd:{pitch:0,pan:0},volume:t.volume??100,x:t.x||0,y:t.y||0,size:t.size??100,direction:t.direction??90,visible:t.visible??true,cos:t.currentCostume||0})).sort((a,b)=>a.layerOrder-b.layerOrder);
+  const stage=all.find(t=>t.isStage);sprites=all.filter(t=>!t.isStage);
+  const now=()=>tick/30,targets=()=>[stage,...sprites];
+  const start=(t,id)=>{
+    threads=threads.filter(h=>!(h.t===t&&h.id===id&&(h.dead=true)));
+    const h={t,id};h.gen=run(t,t.blocks[id].next,h);threads.push(h);return h;
+  };
+  const hats=(op,test,list=targets())=>list.flatMap(t=>Object.entries(t.blocks).filter(([,b])=>b.opcode===op&&(!test||test(b))).map(([id])=>start(t,id)));
+  const num=v=>Number(v)||0;
+  const varOf=(t,id)=>t.variables[id]||stage.variables[id];
+  const val=(t,b,name,args)=>{
+    const v=b.inputs[name]?.[1];
+    if(v==null)return '';
+    if(Array.isArray(v))return v[0]===12?varOf(t,v[2])?.[1]??'':v[1];
+    return report(t,t.blocks[v],args);
+  };
+  const box=s=>{
+    const c=s.costumes[s.cos],i=images.get(key(c));if(!i)return null;
+    const k=s.size/100/(c.bitmapResolution||1);
+    return {l:s.x-c.rotationCenterX*k,r:s.x+(i.width-c.rotationCenterX)*k,t:s.y+c.rotationCenterY*k,b:s.y-(i.height-c.rotationCenterY)*k};
+  };
+  function report(t,b,args){
+    if(!b)return '';
+    const v=n=>val(t,b,n,args),f=n=>b.fields[n]?.[0],op=b.opcode;
+    switch(op){
+      case 'operator_add':return num(v('NUM1'))+num(v('NUM2'));
+      case 'operator_subtract':return num(v('NUM1'))-num(v('NUM2'));
+      case 'operator_multiply':return num(v('NUM1'))*num(v('NUM2'));
+      case 'operator_divide':return num(v('NUM1'))/num(v('NUM2'));
+      case 'operator_mod':{const m=num(v('NUM2'));return((num(v('NUM1'))%m)+m)%m;}
+      case 'operator_round':return Math.round(num(v('NUM')));
+      case 'operator_random':{const a=num(v('FROM')),z=num(v('TO')),lo=Math.min(a,z),hi=Math.max(a,z);return Number.isInteger(a)&&Number.isInteger(z)?lo+Math.floor(Math.random()*(hi-lo+1)):lo+Math.random()*(hi-lo);}
+      case 'operator_join':return String(v('STRING1'))+v('STRING2');
+      case 'operator_length':return String(v('STRING')).length;
+      case 'operator_letter_of':return String(v('STRING'))[v('LETTER')-1]||'';
+      case 'operator_contains':return String(v('STRING1')).toLowerCase().includes(String(v('STRING2')).toLowerCase());
+      case 'operator_equals':case 'operator_gt':case 'operator_lt':{
+        const a=v('OPERAND1'),z=v('OPERAND2');
+        const c=a!==''&&z!==''&&!isNaN(a)&&!isNaN(z)?a-z:String(a).toLowerCase().localeCompare(String(z).toLowerCase());
+        return op==='operator_equals'?c===0:op==='operator_gt'?c>0:c<0;}
+      case 'operator_and':return !!v('OPERAND1')&&!!v('OPERAND2');
+      case 'operator_or':return !!v('OPERAND1')||!!v('OPERAND2');
+      case 'operator_not':return !v('OPERAND');
+      case 'argument_reporter_string_number':case 'argument_reporter_boolean':return args?.[f('VALUE')]??0;
+      case 'looks_costumenumbername':return f('NUMBER_NAME')==='name'?t.costumes[t.cos].name:t.cos+1;
+      case 'looks_backdropnumbername':return f('NUMBER_NAME')==='name'?stage.costumes[stage.cos].name:stage.cos+1;
+      case 'sound_volume':return t.volume;
+      case 'motion_xposition':return t.x;
+      case 'motion_yposition':return t.y;
+      case 'sensing_touchingobject':{
+        const name=v('TOUCHINGOBJECTMENU'),a=box(t);
+        return !!a&&sprites.some(s=>s!==t&&s.name===name&&s.visible&&(z=>z&&a.l<z.r&&a.r>z.l&&a.b<z.t&&a.t>z.b)(box(s)));}
+      case 'sensing_of':{
+        const n=v('OBJECT'),o=n==='_stage_'?stage:sprites.find(s=>s.name===n),p=f('PROPERTY');
+        if(!o)return 0;
+        return {'x position':o.x,'y position':o.y,direction:o.direction,size:o.size,'costume #':o.cos+1,'backdrop #':o.cos+1,'costume name':o.costumes[o.cos].name,'backdrop name':o.costumes[o.cos].name}[p]??Object.values(o.variables).find(x=>x[0]===p)?.[1]??0;}
+    }
+    const menu=Object.values(b.fields)[0];
+    if(menu)return menu[0];
+    unknown.add(op);return 0;
+  }
+  function costume(t,v){
+    const n=t.costumes.length;let i=t.costumes.findIndex(c=>c.name===String(v));
+    if(i<0){
+      if(v==='next backdrop'||v==='next costume')i=t.cos+1;
+      else if(v==='previous backdrop')i=t.cos-1;
+      else if(v!==''&&!isNaN(v))i=Math.round(v)-1;
+      else return;
+    }
+    t.cos=((i%n)+n)%n;
+  }
+  const backdrop=v=>{costume(stage,v);return hats('event_whenbackdropswitchesto',b=>b.fields.BACKDROP[0]===stage.costumes[stage.cos].name);};
+  const clamp=(v,a,z)=>Math.max(a,Math.min(z,v));
+  function tune(src){
+    const t=src.t;
+    src.playbackRate.value=2**(t.snd.pitch/120);
+    src.vol.gain.value=t.volume/100;
+    src.pan.pan.value=t.snd.pan/100;
+  }
+  const retune=t=>playing.forEach(s=>s.t===t&&tune(s));
+  function setSound(t,effect,v,add){
+    const k=effect.toLowerCase().includes('pan')?'pan':'pitch',max=k==='pan'?100:360;
+    t.snd[k]=clamp((add?t.snd[k]:0)+v,-max,max);retune(t);
+  }
+  const setVolume=(t,v)=>{t.volume=clamp(v,0,100);retune(t);};
+  function play(t,name){
+    const s=t.sounds.find(x=>x.name===name)||t.sounds[name-1],buf=s&&sounds.get(key(s));
+    if(!buf||!dest)return null;
+    playing.forEach(x=>{if(x.t===t&&x.buffer===buf){playing.delete(x);x.stop();}});
+    const src=AC.createBufferSource();
+    src.buffer=buf;src.t=t;src.vol=AC.createGain();src.pan=AC.createStereoPanner();tune(src);
+    src.connect(src.vol).connect(src.pan);src.pan.connect(dest);src.pan.connect(AC.destination);
+    src.onended=()=>playing.delete(src);playing.add(src);src.start();
+    return src;
+  }
+  const silence=()=>{playing.forEach(s=>s.stop());playing.clear();};
+  function* wait(s){const end=now()+s;do yield;while(now()<end-1e-9);}
+  function* run(t,id,h,args,warp){
+    for(let b=t.blocks[id];b&&!h.dead;b=t.blocks[b.next]){
+      const v=n=>val(t,b,n,args),f=n=>b.fields[n]?.[0],sub=n=>b.inputs[n]?.[1],op=b.opcode;
+      switch(op){
+        case 'looks_show':t.visible=true;break;
+        case 'looks_hide':t.visible=false;break;
+        case 'looks_switchcostumeto':costume(t,v('COSTUME'));break;
+        case 'looks_nextcostume':t.cos=(t.cos+1)%t.costumes.length;break;
+        case 'looks_switchbackdropto':backdrop(v('BACKDROP'));break;
+        case 'looks_nextbackdrop':backdrop('next backdrop');break;
+        case 'looks_setsizeto':t.size=num(v('SIZE'));break;
+        case 'looks_changesizeby':t.size=Math.max(0,t.size+num(v('CHANGE')));break;
+        case 'looks_seteffectto':t.fx[f('EFFECT').toLowerCase()]=num(v('VALUE'));break;
+        case 'looks_changeeffectby':{const e=f('EFFECT').toLowerCase();t.fx[e]=(t.fx[e]||0)+num(v('CHANGE'));break;}
+        case 'looks_cleargraphiceffects':t.fx={};break;
+        case 'looks_say':case 'looks_think':t.say=String(v('MESSAGE'));break;
+        case 'looks_sayforsecs':case 'looks_thinkforsecs':t.say=String(v('MESSAGE'));yield* wait(num(v('SECS')));t.say='';break;
+        case 'looks_gotofrontback':case 'looks_goforwardbackwardlayers':{
+          const i=sprites.indexOf(t);if(i<0)break;sprites.splice(i,1);
+          const j=op==='looks_gotofrontback'?(f('FRONT_BACK')==='front'?sprites.length:0):Math.max(0,i+(f('FORWARD_BACKWARD')==='forward'?1:-1)*num(v('NUM')));
+          sprites.splice(j,0,t);break;}
+        case 'motion_gotoxy':t.x=num(v('X'));t.y=num(v('Y'));break;
+        case 'motion_setx':t.x=num(v('X'));break;
+        case 'motion_sety':t.y=num(v('Y'));break;
+        case 'motion_changexby':t.x+=num(v('DX'));break;
+        case 'motion_changeyby':t.y+=num(v('DY'));break;
+        case 'motion_movesteps':{const r=(90-t.direction)*Math.PI/180,n=num(v('STEPS'));t.x+=n*Math.cos(r);t.y+=n*Math.sin(r);break;}
+        case 'motion_pointindirection':t.direction=num(v('DIRECTION'));break;
+        case 'motion_turnright':t.direction+=num(v('DEGREES'));break;
+        case 'motion_turnleft':t.direction-=num(v('DEGREES'));break;
+        case 'motion_setrotationstyle':t.rotationStyle=f('STYLE');break;
+        case 'motion_glidesecstoxy':{
+          const s=num(v('SECS')),x=num(v('X')),y=num(v('Y')),x0=t.x,y0=t.y,t0=now();
+          while(now()-t0<s){yield;const p=Math.min(1,(now()-t0)/s);t.x=x0+(x-x0)*p;t.y=y0+(y-y0)*p;}
+          t.x=x;t.y=y;break;}
+        case 'control_wait':yield* wait(num(v('DURATION')));break;
+        case 'control_wait_until':while(!v('CONDITION'))yield;break;
+        case 'control_repeat':for(let i=Math.round(num(v('TIMES')));i>0;i--){yield* run(t,sub('SUBSTACK'),h,args,warp);if(!warp)yield;}break;
+        case 'control_forever':for(;!h.dead;){yield* run(t,sub('SUBSTACK'),h,args,warp);yield;}break;
+        case 'control_repeat_until':while(!v('CONDITION')&&!h.dead){yield* run(t,sub('SUBSTACK'),h,args,warp);if(!warp)yield;}break;
+        case 'control_if':if(v('CONDITION'))yield* run(t,sub('SUBSTACK'),h,args,warp);break;
+        case 'control_if_else':yield* run(t,sub(v('CONDITION')?'SUBSTACK':'SUBSTACK2'),h,args,warp);break;
+        case 'control_stop':{
+          const o=f('STOP_OPTION');
+          if(o==='all'){threads.forEach(x=>x.dead=true);silence();}
+          else if(o==='this script')h.dead=true;
+          else threads.forEach(x=>{if(x.t===t&&x!==h)x.dead=true;});
+          break;}
+        case 'control_create_clone_of':{
+          const n=v('CLONE_OPTION'),src=n==='_myself_'?t:sprites.find(s=>s.name===n&&!s.clone);
+          if(src&&sprites.length<300){
+            const c={...src,clone:true,fx:{...src.fx},snd:{...src.snd},variables:structuredClone(src.variables)};
+            sprites.splice(sprites.indexOf(src),0,c);hats('control_start_as_clone',null,[c]);
+          }
+          break;}
+        case 'control_delete_this_clone':if(t.clone){sprites.splice(sprites.indexOf(t),1);threads.forEach(x=>{if(x.t===t)x.dead=true;});}break;
+        case 'event_broadcast':case 'event_broadcastandwait':{
+          const m=String(v('BROADCAST_INPUT')).toLowerCase();
+          const started=hats('event_whenbroadcastreceived',x=>x.fields.BROADCAST_OPTION[0].toLowerCase()===m);
+          if(op==='event_broadcastandwait')while(started.some(x=>threads.includes(x)))yield;
+          break;}
+        case 'sound_play':play(t,v('SOUND_MENU'));break;
+        case 'sound_playuntildone':{const s=play(t,v('SOUND_MENU'));if(s)while(playing.has(s))yield;break;}
+        case 'sound_stopallsounds':silence();break;
+        case 'sound_setvolumeto':setVolume(t,num(v('VOLUME')));break;
+        case 'sound_seteffectto':setSound(t,f('EFFECT'),num(v('VALUE')));break;
+        case 'sound_changeeffectby':setSound(t,f('EFFECT'),num(v('VALUE')),true);break;
+        case 'sound_cleareffects':t.snd={pitch:0,pan:0};retune(t);break;
+        case 'sound_changevolumeby':setVolume(t,t.volume+num(v('VOLUME')));break;
+        case 'data_setvariableto':case 'data_changevariableby':{
+          const x=varOf(t,b.fields.VARIABLE[1]);
+          if(x)x[1]=op==='data_setvariableto'?v('VALUE'):num(x[1])+num(v('VALUE'));
+          break;}
+        case 'procedures_call':{
+          const proto=Object.values(t.blocks).find(x=>x.opcode==='procedures_prototype'&&x.mutation.proccode===b.mutation.proccode);
+          if(!proto)break;
+          const m=proto.mutation,names=JSON.parse(m.argumentnames),a={};
+          JSON.parse(m.argumentids).forEach((k,i)=>a[names[i]]=v(k));
+          yield* run(t,t.blocks[proto.parent].next,h,a,warp||String(m.warp)==='true');break;}
+        default:unknown.add(op);
+      }
+    }
+  }
+  function sprite(s){
+    const c=s.costumes[s.cos],i=images.get(key(c));
+    if(!s.visible&&!s.isStage)return;
+    g.save();g.translate(240+(s.isStage?0:s.x),180-(s.isStage?0:s.y));
+    if(i){
+      g.save();
+      if(!s.isStage){
+        if((s.rotationStyle||'all around')==='all around')g.rotate((s.direction-90)*Math.PI/180);
+        else if(s.rotationStyle==='left-right'&&Math.sin(s.direction*Math.PI/180)<0)g.scale(-1,1);
+      }
+      const k=(s.isStage?1:s.size/100)/(c.bitmapResolution||1);g.scale(k,k);
+      g.globalAlpha=Math.max(0,Math.min(1,1-(s.fx.ghost||0)/100));
+      g.filter=`brightness(${100+(s.fx.brightness||0)}%) hue-rotate(${(s.fx.color||0)*1.8}deg)`;
+      g.drawImage(i,-c.rotationCenterX,-c.rotationCenterY);
+      g.restore();
+    }
+    if(s.say){
+      g.font='14px sans-serif';const w=g.measureText(s.say).width+16;
+      g.fillStyle='#fff';g.strokeStyle='#999';g.beginPath();g.rect(0,-60,w,26);g.fill();g.stroke();
+      g.fillStyle='#000';g.fillText(s.say,8,-42);
+    }
+    g.restore();
+  }
+  return {
+    unknown,silence,
+    begin(){hats('event_whenflagclicked');},
+    step(){
+      for(const h of [...threads])if(!h.dead&&h.gen.next().done)h.dead=true;
+      threads=threads.filter(h=>!h.dead);tick++;
+    },
+    done:()=>!threads.length&&!playing.size,
+    time:now,
+    draw(){
+      const k=cv.height/360;
+      g.setTransform(1,0,0,1,0,0);g.fillStyle='#000';g.fillRect(0,0,cv.width,cv.height);
+      g.save();g.translate((cv.width-480*k)/2,0);g.scale(k,k);
+      g.beginPath();g.rect(0,0,480,360);g.clip();g.fillStyle='#fff';g.fillRect(0,0,480,360);
+      targets().forEach(sprite);g.restore();
+    }
+  };
+}
+
+async function record(){
+  busy=true;stopNow=false;$('go').disabled=true;$('stop').disabled=false;$('out').textContent='';
+  try{
+    await AC.resume();
+    const h=+$('quality').value;cv.height=h;cv.width=h*16/9;
+    const dest=AC.createMediaStreamDestination();
+    const silent=AC.createConstantSource();silent.offset.value=0;silent.connect(dest);silent.start();
+    const sim=makeSim(dest),max=+$('max').value||300;
+    const type=['video/mp4;codecs=avc1.64002A,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    const stream=new MediaStream([...cv.captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]);
+    const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:h===1080?12e6:7e6});
+    const chunks=[];rec.ondataavailable=e=>chunks.push(e.data);
+    const finished=new Promise((ok,no)=>{rec.onstop=ok;rec.onerror=no;});
+    const hide=()=>{if(document.hidden){rec.pause();AC.suspend();}else{AC.resume();rec.resume();}};
+    document.addEventListener('visibilitychange',hide);
+    sim.draw();rec.start(1000);sim.begin();
+    const t0=AC.currentTime;let idle=0;
+    await new Promise((ok,no)=>{
+      (function frame(){
+        try{
+          while(sim.time()<=AC.currentTime-t0&&idle<30&&sim.time()<max){sim.step();idle=sim.done()?idle+1:0;}
+          sim.draw();$('bar').value=sim.time()/max;
+          $('status').textContent=`🔴 Recording: ${sim.time().toFixed(1)} s`;
+          if(stopNow||idle>=30||sim.time()>=max)ok();else requestAnimationFrame(frame);
+        }catch(e){no(e);}
+      })();
+    });
+    rec.stop();await finished;sim.silence();silent.stop();
+    document.removeEventListener('visibilitychange',hide);
+    if(lastUrl)URL.revokeObjectURL(lastUrl);
+    lastUrl=URL.createObjectURL(new Blob(chunks,{type}));
+    const a=document.createElement('a');a.href=lastUrl;a.download='scratch-video.'+(type.includes('mp4')?'mp4':'webm');a.textContent='💾 Download video';
+    $('out').append(a);$('bar').value=1;
+    $('status').textContent='✅ Done!'+(sim.unknown.size?'\n⚠️ Unsupported blocks: '+[...sim.unknown].join(', '):'');
+  }catch(err){$('status').textContent='❌ '+err.message;}
+  busy=false;$('go').disabled=false;$('stop').disabled=true;
+}
+
+$('go').onclick=record;
+$('stop').onclick=()=>stopNow=true;
+$('file').onchange=e=>load(e.target.files[0]);
+const drop=$('drop');
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over');};
+drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');load(e.dataTransfer.files[0]);};
+</script>
+</body>
+</html>
