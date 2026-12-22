@@ -198,15 +198,6 @@
             </div>
             <pre id="tree-output">Drop a folder, .zip, or .sb3 file to generate the tree structure...</pre>
             <div id="status-message"></div>
-        </div>
-
-        <footer>
-            <strong>MIT No Attribution</strong><br><br>
-            Copyright 2026 Stormwindsky<br><br>
-            Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so.<br><br>
-            THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-        </footer>
-    </div>
 
     <script>
         const dropZone = document.getElementById('drop-zone');
@@ -245,6 +236,23 @@
             e.stopPropagation();
         }
 
+        async function isZipStructure(file) {
+            try {
+                const headerBuffer = await file.slice(0, 4).arrayBuffer();
+                const bytes = new Uint8Array(headerBuffer);
+                if (bytes.length < 4) return false;
+
+                // Check for ZIP magic numbers: PK\x03\x04, PK\x05\x06 (empty), PK\x07\x08 (spanned)
+                return bytes[0] === 0x50 && bytes[1] === 0x4B && (
+                    (bytes[2] === 0x03 && bytes[3] === 0x04) ||
+                    (bytes[2] === 0x05 && bytes[3] === 0x06) ||
+                    (bytes[2] === 0x07 && bytes[3] === 0x08)
+                );
+            } catch (err) {
+                return false;
+            }
+        }
+
         async function handleDrop(e) {
             const dt = e.dataTransfer;
             const items = dt.items;
@@ -259,11 +267,26 @@
                 return;
             }
 
-            // Check single archive file drop (.zip or .sb3)
+            // Folder drop check
+            const entry = items && items[0].webkitGetAsEntry ? items[0].webkitGetAsEntry() : null;
+
+            if (entry && entry.isDirectory) {
+                const rootName = entry.name || '.';
+                const tree = await getTreeStructure(entry);
+                rawTreeData = { rootName, tree };
+                renderCurrentTree();
+                setStatus('Tree structure generated successfully.', true);
+                return;
+            }
+
+            // Check single file drop for any ZIP-structured archive regardless of extension
             if (files && files.length === 1) {
                 const file = files[0];
                 const fileName = file.name.toLowerCase();
-                if (fileName.endsWith('.zip') || fileName.endsWith('.sb3')) {
+                const hasArchiveExt = fileName.endsWith('.zip') || fileName.endsWith('.sb3');
+                const looksLikeZip = hasArchiveExt || await isZipStructure(file);
+
+                if (looksLikeZip) {
                     try {
                         const zip = await JSZip.loadAsync(file);
                         rawTreeData = buildTreeFromZip(file.name, zip);
@@ -279,19 +302,8 @@
                 }
             }
 
-            // Folder drop check
-            const entry = items[0].webkitGetAsEntry ? items[0].webkitGetAsEntry() : null;
-
-            if (entry && entry.isDirectory) {
-                const rootName = entry.name || '.';
-                const tree = await getTreeStructure(entry);
-                rawTreeData = { rootName, tree };
-                renderCurrentTree();
-                setStatus('Tree structure generated successfully.', true);
-            } else {
-                treeOutput.textContent = 'Please drop a directory folder, or a .zip / .sb3 file.';
-                setStatus('Invalid item dropped.', false);
-            }
+            treeOutput.textContent = 'Please drop a directory folder, or a .zip / .sb3 file.';
+            setStatus('Invalid item dropped.', false);
         }
 
         function setStatus(message, isSuccess) {
