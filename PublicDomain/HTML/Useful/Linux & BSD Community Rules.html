@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Community Rules</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/4.3.0/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/highlight.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg-color: #0d1117;
+            --container-bg: #161b22;
+            --text-color: #c9d1d9;
+            --accent-color: #58a6ff;
+            --accent-hover: #388bfd;
+            --border-color: #30363d;
+            --shadow-color: rgba(0, 0, 0, 0.5);
+            --code-bg: #21262d;
+            --code-color: inherit;
+            --pre-bg: #010409;
+            --btn-bg: #238636;
+            --btn-hover: #2ea043;
+            --footer-color: #8b949e;
+            --loader-track: #30363d;
+            --canvas-opacity: 0.4;
+        }
+
+        body.theme-linux {
+            --bg-color: #0d1117;
+            --container-bg: #161b22;
+            --text-color: #c9d1d9;
+            --accent-color: #58a6ff;
+            --border-color: #30363d;
+            --shadow-color: rgba(0, 0, 0, 0.5);
+            --code-bg: #21262d;
+            --code-color: inherit;
+            --pre-bg: #010409;
+            --btn-bg: #238636;
+            --btn-hover: #2ea043;
+            --footer-color: #8b949e;
+            --loader-track: #f3f3f3;
+            --canvas-opacity: 0.4;
+        }
+
+        body.theme-bsd {
+            --bg-color: #0d0b0d;
+            --container-bg: #161214;
+            --text-color: #e6edf3;
+            --accent-color: #ff4d4d;
+            --border-color: #362226;
+            --shadow-color: rgba(255, 0, 0, 0.08);
+            --code-bg: #24191c;
+            --code-color: #ff9999;
+            --pre-bg: #0a0809;
+            --btn-bg: #ff4d4d;
+            --btn-hover: #e60000;
+            --footer-color: #8b7d82;
+            --loader-track: #291a1d;
+            --canvas-opacity: 0.35;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow-x: hidden;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+
+        #bg-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: -1;
+            opacity: var(--canvas-opacity);
+            transition: opacity 0.3s ease;
+        }
+
+        .container {
+            max-width: 850px;
+            width: 90%;
+            margin: 40px 20px;
+            padding: 40px;
+            background: var(--container-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            box-shadow: 0 10px 30px var(--shadow-color);
+            z-index: 1;
+            transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+            box-sizing: border-box;
+        }
+
+        /* Selector View */
+        #selector-view {
+            text-align: center;
+        }
+
+        #selector-view h1 {
+            margin-top: 0;
+            font-size: 2em;
+            margin-bottom: 10px;
+        }
+
+        #selector-view p.subtitle {
+            color: #8b949e;
+            margin-bottom: 35px;
+            font-size: 1.05em;
+        }
+
+        .choice-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 20px;
+            margin-bottom: 10px;
+        }
+
+        .choice-card {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 30px 20px;
+            cursor: pointer;
+            transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+            color: var(--text-color);
+            font-family: inherit;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .choice-card .icon {
+            font-size: 2.5em;
+        }
+
+        .choice-card .title {
+            font-size: 1.4em;
+            font-weight: 600;
+        }
+
+        .choice-card .desc {
+            font-size: 0.9em;
+            color: #8b949e;
+        }
+
+        .choice-card.linux-card:hover {
+            border-color: #58a6ff;
+            background: rgba(88, 166, 255, 0.08);
+            transform: translateY(-4px);
+        }
+
+        .choice-card.bsd-card:hover {
+            border-color: #ff4d4d;
+            background: rgba(255, 77, 77, 0.08);
+            transform: translateY(-4px);
+        }
+
+        /* Rules View */
+        #rules-view {
+            display: none;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 30px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 20px;
+        }
+
+        .header-actions {
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-top: 20px;
+        }
+
+        .btn-back {
+            display: inline-block;
+            background-color: transparent;
+            color: var(--text-color);
+            border: 1px solid var(--border-color);
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 0.95em;
+            font-family: inherit;
+            cursor: pointer;
+            transition: border-color 0.2s, background 0.2s;
+        }
+
+        .btn-back:hover {
+            border-color: var(--accent-color);
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .btn-github {
+            display: inline-block;
+            background-color: var(--btn-bg);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 6px;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.95em;
+            transition: background 0.2s;
+        }
+
+        .btn-github:hover {
+            background-color: var(--btn-hover);
+        }
+
+        #content {
+            line-height: 1.6;
+        }
+
+        #content h1, #content h2 {
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 0.3em;
+        }
+
+        body.theme-bsd #content h1, body.theme-bsd #content h2 {
+            color: var(--accent-color);
+        }
+
+        #content a {
+            color: var(--accent-color);
+            text-decoration: none;
+        }
+
+        #content a:hover {
+            text-decoration: underline;
+        }
+
+        #content code {
+            background: var(--code-bg);
+            color: var(--code-color);
+            padding: 0.2em 0.4em;
+            border-radius: 6px;
+        }
+
+        #content pre {
+            background: var(--pre-bg);
+            padding: 16px;
+            border-radius: 8px;
+            overflow: auto;
+            border: 1px solid var(--border-color);
+        }
+
+        footer {
+            margin-top: 40px;
+            padding-top: 20px;
+            border-top: 1px solid var(--border-color);
+            font-size: 0.85em;
+            text-align: center;
+            color: var(--footer-color);
+        }
+
+        .loader {
+            border: 4px solid var(--loader-track);
+            border-top: 4px solid var(--accent-color);
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+            display: none;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="bg-canvas"></canvas>
+
+    <div class="container">
+        <!-- Selection Screen -->
+        <div id="selector-view">
+            <h1>Community Rules</h1>
+            <p class="subtitle">Choose which community rules you want to view</p>
+            <div class="choice-grid">
+                <button class="choice-card linux-card" onclick="selectCommunity('linux')">
+                    <span class="icon">🐧</span>
+                    <span class="title">Linux</span>
+                    <span class="desc">View Linux Community Rules</span>
+                </button>
+                <button class="choice-card bsd-card" onclick="selectCommunity('bsd')">
+                    <span class="icon">👿</span>
+                    <span class="title">BSD</span>
+                    <span class="desc">View BSD Community Rules</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Rules View -->
+        <div id="rules-view">
+            <header>
+                <h1 id="rules-title">Community Rules</h1>
+                <div class="header-actions">
+                    <button class="btn-back" onclick="showSelector()">&larr; Back</button>
+                    <a id="github-link" href="#" class="btn-github" target="_blank">
+                        View on GitHub
+                    </a>
+                </div>
+            </header>
+
+            <div id="loader" class="loader"></div>
+            <div id="content"></div>
+        </div>
+
+        <footer>
+            <p>This page interface is licensed under <strong>MIT-0 License</strong></p>
+        </footer>
+    </div>
+
+    <script>
+        // --- ANIMATED BACKGROUND LOGIC ---
+        const canvas = document.getElementById('bg-canvas');
+        const ctx = canvas.getContext('2d');
+        let particles = [];
+        let particleColor = 'rgba(255, 255, 255, 0.5)';
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+
+        class Particle {
+            constructor() {
+                this.x = Math.random() * canvas.width;
+                this.y = Math.random() * canvas.height;
+                this.size = Math.random() * 2;
+                this.speedY = Math.random() * 0.5;
+            }
+            update() {
+                this.y -= this.speedY;
+                if (this.y < 0) this.y = canvas.height;
+            }
+            draw() {
+                ctx.fillStyle = particleColor;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function initBg() {
+            for (let i = 0; i < 50; i++) particles.push(new Particle());
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            particles.forEach(p => { p.update(); p.draw(); });
+            requestAnimationFrame(animate);
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+        initBg();
+        animate();
+
+        // --- COMMUNITY SELECTION & FETCH LOGIC ---
+        const CONFIG = {
+            linux: {
+                pageTitle: 'Linux Community - Rules',
+                headerTitle: 'Linux Community Rules',
+                githubUrl: 'https://github.com/Stormwindsky/Linux-Community-Gamejolt-Rules',
+                themeClass: 'theme-linux',
+                particleColor: 'rgba(255, 255, 255, 0.5)',
+                errorColor: 'red',
+                fetchMarkdown: async () => {
+                    const url = 'https://api.github.com/repos/Stormwindsky/Linux-Community-Gamejolt-Rules-and-Other-thing/contents/Rules.md';
+                    const response = await fetch(url);
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! Status: ${response.status}`);
+                    }
+                    const data = await response.json();
+                    return atob(data.content);
+                }
+            },
+            bsd: {
+                pageTitle: 'BSD Community - Rules',
+                headerTitle: '👿 BSD Community Rules 👿',
+                githubUrl: 'https://github.com/Stormwindsky/Linux-Community-Gamejolt-Rules-and-Other-thing',
+                themeClass: 'theme-bsd',
+                particleColor: 'rgba(255, 77, 77, 0.5)',
+                errorColor: '#ff4d4d',
+                fetchMarkdown: async () => {
+                    const rawUrl = 'https://raw.githubusercontent.com/Stormwindsky/Linux-Community-Gamejolt-Rules-and-Other-thing/refs/heads/main/BSDCGJ-Rules.md';
+                    const response = await fetch(rawUrl);
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! Status: ${response.status}`);
+                    }
+                    return await response.text();
+                }
+            }
+        };
+
+        function showSelector() {
+            document.body.className = '';
+            document.title = 'Community Rules';
+            particleColor = 'rgba(255, 255, 255, 0.5)';
+            document.getElementById('rules-view').style.display = 'none';
+            document.getElementById('selector-view').style.display = 'block';
+            document.getElementById('content').innerHTML = '';
+        }
+
+        async function selectCommunity(type) {
+            const cfg = CONFIG[type];
+            if (!cfg) return;
+
+            document.body.className = cfg.themeClass;
+            document.title = cfg.pageTitle;
+            particleColor = cfg.particleColor;
+
+            document.getElementById('rules-title').textContent = cfg.headerTitle;
+            document.getElementById('github-link').href = cfg.githubUrl;
+
+            document.getElementById('selector-view').style.display = 'none';
+            document.getElementById('rules-view').style.display = 'block';
+
+            const loader = document.getElementById('loader');
+            const contentEl = document.getElementById('content');
+            loader.style.display = 'block';
+            contentEl.innerHTML = '';
+
+            try {
+                const markdown = await cfg.fetchMarkdown();
+                loader.style.display = 'none';
+                contentEl.innerHTML = marked.parse(markdown);
+
+                document.querySelectorAll('pre code').forEach((el) => {
+                    hljs.highlightElement(el);
+                });
+            } catch (error) {
+                console.error('Error fetching rules:', error);
+                loader.style.display = 'none';
+                contentEl.innerHTML = `<p style="color:${cfg.errorColor}">Failed to load content. Please check your connection.</p>`;
+            }
+        }
+    </script>
+</body>
+</html>
